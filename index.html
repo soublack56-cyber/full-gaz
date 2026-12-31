@@ -2173,7 +2173,7 @@ function parisStep(dt){
       const lat=dz*l.fx-dx*l.fz,av=dx*l.fx+dz*l.fz;if(lat<0||lat>9)continue;
       const etat=feuN(l.i,l.j,l.ax),avant=av-dx0*l.fx-dz0*l.fz;
       if(av<0&&av>pres){pres=av;vu=etat}
-      if(avant<0&&av>=0&&av<3&&P3.s>4&&etat===2){shop.coins=Math.max(0,shop.coins-100);save();showBest();beep(500,0,.3);toast('🚦 Feu rouge grillé : amende 100 pièces')}}
+      if(avant<0&&av>=0&&av<3&&P3.s>4&&etat===2)PV('feu')}
     P3.px=P3.x;P3.pz=P3.z;
     const f=$('feu');if(f){f.hidden=vu===null||!!(G&&G.foot);f.dataset.e=vu}}
   for(const w of P3.me.wheels)w.rotation.x+=P3.s*dt/.38;for(const w of P3.me.fronts)w.rotation.y=-P3.st*.45;
@@ -5799,7 +5799,7 @@ function joueurs(){
 }
 </script>
 <style>
-#appareil{position:absolute;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px;text-align:center;color:#fff;background:linear-gradient(165deg,#1a2140f5,#07080ffa)}
+#appareil{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px;text-align:center;color:#fff;background:linear-gradient(165deg,#1a2140,#07080f)}
 #appareil[hidden]{display:none}
 #appareil h2{margin:0;font:italic 900 28px system-ui}
 #appareil button{width:min(280px,90%);padding:18px;border:1px solid #fff3;border-radius:18px;color:#fff;font:900 20px system-ui}
@@ -6150,6 +6150,168 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 // un texte identique n'est pas réécrit : l'écran ne se recalcule pas pour rien
 for(const id of['score','gst','act','exit','liv','feu']){const e=$(id);if(!e)continue;const d=Object.getOwnPropertyDescriptor(Node.prototype,'textContent');
   Object.defineProperty(e,'textContent',{configurable:true,get(){return d.get.call(this)},set(v){v=String(v);if(this.vu_===v&&this.childNodes.length<2&&d.get.call(this)===v)return;this.vu_=v;d.set.call(this,v)}})}
+</script>
+<script>
+// ==== amendes et contrôles de police, payés en pièces ====
+// [texte, montant en pièces, code] : le double des vrais montants en euros
+const AMENDES=[
+['Vitesse (radars)',[
+['Moins de 20 km/h de trop, limite au-dessus de 50',136,'v1'],
+['Moins de 20 km/h de trop, limite à 50',270,'v2'],
+['De 20 à 49 km/h de trop',270,'v3'],
+['50 km/h de trop ou plus',600,'v6']]],
+['Sur la route',[
+['Feu rouge grillé',270,'feu'],
+['Rouler à gauche, à contresens',270,'gauche'],
+['Rouler sur le trottoir',270,'trottoir'],
+['Accrochage avec une autre voiture',270,'choc']]],
+['Contrôles de police (péages et ville)',[
+['Voiture volée : pas de carte grise à ton nom',270,'volee'],
+['Ne pas s’arrêter au contrôle (refus d’obtempérer)',30000,'refus']]]];
+const PVS={dernier:{},liste:{},radars:[],t:0,gauche:0,trot:0,av:null};
+for(const[,l]of AMENDES)for(const a of l)PVS.liste[a[2]]=a;
+document.body.insertAdjacentHTML('beforeend','<div id="pv" hidden></div><div id="pvflash"></div><div id="amendesv" hidden><div></div></div>');
+document.head.insertAdjacentHTML('beforeend','<style>#pv{position:fixed;z-index:40;left:50%;transform:translateX(-50%);top:30%;width:max-content;max-width:84%;background:#fff;color:#111;border:3px solid #d01f2a;border-radius:14px;padding:8px 14px;font:800 15px system-ui;text-align:center}#pvflash{position:fixed;inset:0;z-index:39;background:#fff;pointer-events:none;opacity:0}#amendesv{position:fixed;inset:0;z-index:90;overflow-y:auto;touch-action:pan-y;background:#0b0e1a;color:#fff;font:600 13px/1.35 system-ui;padding:14px}#amendesv>div{max-width:560px;margin:auto}#amendesv h2{margin:0;font:italic 900 24px system-ui}#amendesv h3{margin:14px 0 4px;color:#ffd34d;font:800 15px system-ui}#amendesv p{display:flex;justify-content:space-between;gap:12px;margin:0;padding:5px 0;border-bottom:1px solid #ffffff1a}#amendesv b{white-space:nowrap}#amendesv button{width:100%;margin:12px 0;padding:12px;border:0;border-radius:14px;background:#ffb02e;color:#111;font:800 15px system-ui}#game #panel #reglages #bamendes{grid-column:1/-1}#pv[hidden],#amendesv[hidden]{display:none}</style>');
+function ouvrirAmendes(){
+  const c=$('amendesv').firstChild;c.textContent='';
+  const el=(t,txt,p)=>{const o=document.createElement(t);o.textContent=txt;(p||c).append(o);return o},fermer=()=>el('button','Fermer').onclick=()=>$('amendesv').hidden=true;
+  el('h2','📋 Amendes');el('div','Déjà payé : '+(shop.pvTotal||0).toLocaleString('fr-FR')+' pièces.');fermer();
+  for(const[titre,l]of AMENDES){el('h3',titre);for(const a of l){const p=el('p','');el('span',a[0],p);el('b',a[1].toLocaleString('fr-FR')+' pièces',p)}}
+  fermer();$('amendesv').hidden=false;
+}
+// une amende : pas pendant une mission ni une course-poursuite, et pas deux fois de suite
+function PV(code){
+  const a=PVS.liste[code],now=performance.now(),police=code==='refus'||code==='volee';if(!a||!G||G.hist||G.mission||G.stars&&!police||G.cine)return false;
+  if(now-(PVS.dernier[code]||-1e9)<30000)return false;PVS.dernier[code]=now;
+  shop.coins=Math.max(0,shop.coins-a[1]);shop.pvTotal=(shop.pvTotal||0)+a[1];save();showBest();
+  const e=$('pv');e.textContent='🧾 '+a[0]+' : − '+a[1].toLocaleString('fr-FR')+' pièces';e.hidden=false;clearTimeout(PVS.tt);PVS.tt=setTimeout(()=>e.hidden=true,3500);beep(500,0,.3);return true;
+}
+function flashRadar(){const f=$('pvflash');f.style.transition='none';f.style.opacity=.85;setTimeout(()=>{f.style.transition='opacity .35s';f.style.opacity=0},60)}
+// radars fixes : au bord de certaines rues, et sur l'autoroute
+function boitierRadar(lim){
+  const g=new THREE.Group(),m=(geo,c,x,y,z)=>mesh(g,geo,mk(c,.6,.2),x,y,z);
+  m(Bx(.14,1.5,.14),'#4a4f57',0,.75,0);m(Bx(.62,.85,.5),'#c9ced6',0,1.85,0);m(Bx(.4,.24,.06),'#14161a',0,2.05,-.27);m(Bx(.4,.24,.06),'#14161a',0,1.65,-.27);
+  const s=new THREE.Mesh(new THREE.PlaneGeometry(.95,.95),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(spr(128,128,k=>{k.fillStyle='#d01f2a';k.beginPath();k.arc(64,64,62,0,7);k.fill();k.fillStyle='#fff';k.beginPath();k.arc(64,64,47,0,7);k.fill();k.fillStyle='#111';k.font='900 54px system-ui';k.textAlign='center';k.textBaseline='middle';k.fillText(lim,64,68)}))}));s.position.set(0,2.8,-.05);s.rotation.y=Math.PI;g.add(s);return g;
+}
+function radarsAutour(){
+  const l=[];
+  if(!V.route){
+    const ci=Math.floor(PS.x/CHK),cj=Math.floor(PS.z/CHK);
+    for(let i=ci-1;i<=ci+1;i++)for(let j=cj-1;j<=cj+1;j++)for(const r of roadsOf(i,j)){
+      if(r.L<60||rn(r.a.i*3+r.b.i,r.a.j*5+r.b.j,57)>.16||passage(r))continue;
+      const s=rn(r.a.i+r.b.i,r.a.j+r.b.j,58)<.5?1:-1,p=r.at(.68),x=p.x-p.tz*s*9.8,z=p.z+p.tx*s*9.8;
+      if(z<-315||auPort(x,z))continue;l.push({k:'v'+r.a.i+','+r.a.j+','+r.b.i+','+r.b.j,x,z,fx:p.tx*s,fz:p.tz*s,lim:50,large:14})}
+    for(let z=-720;z>-1000;z-=900)l.push({k:'a'+z,x:PCX(z)+PLA(z)+1.3,z,fx:0,fz:-1,lim:130,large:16});
+  }
+  return l;
+}
+function majRadars(){
+  if(!PS||!PS.scene)return;
+  if(PVS.scene!==PS.scene){PVS.scene=PS.scene;PVS.radars=[]}
+  const l=radarsAutour().filter(r=>Math.hypot(r.x-PS.x,r.z-PS.z)<170),vus=new Set(l.map(r=>r.k));
+  PVS.radars=PVS.radars.filter(r=>{if(vus.has(r.k))return true;PS.scene.remove(r.g);return false});
+  for(const r of l){if(PVS.radars.some(q=>q.k===r.k))continue;r.g=boitierRadar(r.lim);r.g.position.set(r.x,hgt(r.x,r.z),r.z);r.g.rotation.y=Math.atan2(r.fx,r.fz);PS.scene.add(r.g);PVS.radars.push(r)}
+}
+function surveiller(dt){
+  if(!paris||!PS||!G)return;
+  if((PVS.t-=dt)<=0){PVS.t=.5;majRadars()}
+  const kmh=Math.abs(PS.s)*3.6,x=PS.x,z=PS.z,av=PVS.av;PVS.av={x,z};
+  const volant=!G.foot&&!G.inside&&!G.cine&&!(PS.vol>.3);
+  if(!volant)PVS.gauche=PVS.trot=0;
+  if(volant&&av&&Math.hypot(x-av.x,z-av.z)<20)for(const r of PVS.radars){
+    const a=(av.x-r.x)*r.fx+(av.z-r.z)*r.fz,b=(x-r.x)*r.fx+(z-r.z)*r.fz,lat=Math.abs((x-r.x)*r.fz-(z-r.z)*r.fx);
+    if(a<0&&b>=0&&lat<r.large){const e=Math.round(kmh-r.lim);if(e<5)continue;
+      if(PV(e>=50?'v6':e>=20?'v3':r.lim>50?'v1':'v2'))flashRadar()}}
+  if(V.route||tubeDe(PS)||surAuto(PS)||z<-315||auPort(x,z)){PVS.gauche=PVS.trot=0;return}
+  if((PVS.tr=(PVS.tr||0)-dt)<=0){PVS.tr=.25;const q=procheRoute(x,z);PVS.route=null;
+    if(q){const p=q.r.at(q.t),d=Math.sin(PS.a)*p.tx+Math.cos(PS.a)*p.tz,s=d<0?-1:1,fx=p.tx*s,fz=p.tz*s;
+      PVS.route={droit:Math.abs(d)>.85&&q.t>.2&&q.t<.8&&q.r.L>55,lat:(x-p.x)*-fz+(z-p.z)*fx,long:Math.abs((x-p.x)*p.tx+(z-p.z)*p.tz)}}}
+  const R=PVS.route;
+  if(volant&&R&&R.droit&&R.long<4){
+    PVS.gauche=kmh>15&&R.lat<-1.6&&R.lat>-8.5?PVS.gauche+dt:0;if(PVS.gauche>3){PVS.gauche=0;PV('gauche')}
+    PVS.trot=kmh>10&&Math.abs(R.lat)>10&&Math.abs(R.lat)<13?PVS.trot+dt:0;if(PVS.trot>1){PVS.trot=0;PV('trottoir')}
+  }else PVS.gauche=PVS.trot=0;
+}
+{const pas=parisStep;parisStep=function(dt){pas(dt);surveiller(dt)};
+ const pe=percute;percute=function(t){const q=t.c.g.position;if(PS&&G&&!G.foot&&Math.abs(PS.s)>5&&Math.hypot(q.x-PS.x,q.z-PS.z)<6)PV('choc');return pe.apply(this,arguments)};
+ const fin=parisEnd;parisEnd=function(){$('pv').hidden=true;PVS.av=null;return fin.apply(this,arguments)}}
+{const b=document.createElement('button');b.id='bamendes';b.textContent='📋 Amendes';b.onclick=ouvrirAmendes;($('reglages')||$('wallet').parentNode).append(b);$('pv').onclick=()=>$('pv').hidden=true}
+</script>
+<script>
+// ==== contrôles de police : en ville et au péage, on s'arrête et on montre les papiers ====
+const CTRL={postes:[],t:0,actif:null,repos:0,paye:true,peages:0,attente:false,scene:null};
+function posteControle(c){
+  const g=new THREE.Group(),car=PS.car('#f4f4f4',false,'berline');
+  mesh(car.g,Bx(.9,.16,.3),mk('#1d4fd0',.3),0,1.6,-.3);
+  const s=enseigne('POLICE',1.9,.42,'#10245c','#ffffff');s.position.set(1.04,.82,0);s.rotation.y=Math.PI/2;car.g.add(s);
+  const s2=s.clone();s2.position.x=-1.04;s2.rotation.y=-Math.PI/2;car.g.add(s2);
+  car.g.position.set(c.cx,hgt(c.cx,c.cz),c.cz);car.g.rotation.y=Math.atan2(c.fx,c.fz);
+  const m=person('#c9e400',false,true);for(const k of['canne','chien','laisse'])if(m[k])m[k].visible=false;
+  const tete=m.det.parent;mesh(tete,new THREE.CylinderGeometry(.14,.15,.1,16),mk('#101a3a',.7),0,.13,0);mesh(tete,Bx(.18,.02,.12),mk('#101a3a',.7),0,.09,.14);
+  m.g.position.set(c.x,hgt(c.x,c.z),c.z);c.car=car;c.m=m;return c;
+}
+function retirer(c){PS.scene.remove(c.car.g);PS.scene.remove(c.m.g)}
+function controlesAutour(){
+  const l=[];if(V.route)return l;
+  const ci=Math.floor(PS.x/CHK),cj=Math.floor(PS.z/CHK);
+  for(let i=ci-2;i<=ci+2;i++)for(let j=cj-2;j<=cj+2;j++)for(const r of roadsOf(i,j)){
+    if(r.L<75||rn(r.a.i*7+r.b.i,r.a.j*3+r.b.j,59)>.09||passage(r))continue;
+    const s=rn(r.a.i+r.b.i,r.a.j+r.b.j,60)<.5?1:-1,p=r.at(.42),fx=p.tx*s,fz=p.tz*s,q=r.at(clamp(.42-s*7/r.L,0,1));
+    const x=p.x-fz*9.5,z=p.z+fx*9.5,cx=q.x-q.tz*s*11,cz=q.z+q.tx*s*11;
+    if(z<-315||cz<-315||auPort(x,z))continue;l.push({k:'c'+r.a.i+','+r.a.j+','+r.b.i+','+r.b.j,x,z,cx,cz,fx,fz})}
+  // juste après les péages, sur le bas-côté
+  const Z=ZP-30;for(const X of deux()?[XA,XB]:[XA])l.push({k:'p'+X,x:X+(deux()&&X===XB?7:10),z:Z,cx:X+(deux()&&X===XB?9.6:12.8),cz:Z+4,fx:0,fz:-1,peage:true});
+  return l;
+}
+function majControles(){
+  if(CTRL.scene!==PS.scene){CTRL.scene=PS.scene;CTRL.postes=[];CTRL.actif=null}
+  const l=controlesAutour().filter(c=>Math.hypot(c.x-PS.x,c.z-PS.z)<190),vus=new Set(l.map(c=>c.k));
+  CTRL.postes=CTRL.postes.filter(c=>{if(vus.has(c.k))return true;retirer(c);if(CTRL.actif===c)CTRL.actif=null;return false});
+  for(const c of l)if(!CTRL.postes.some(q=>q.k===c.k))CTRL.postes.push(posteControle(c));
+}
+const panneauCtrl=t=>{const e=$('controle');e.textContent=t||'';e.hidden=!t};
+function refusCtrl(){
+  CTRL.actif=null;CTRL.repos=performance.now()+90000;panneauCtrl();
+  if(PV('refus')){chaleur(2,2,1);sirene_()}
+}
+function ouvrirCtrl(c){
+  CTRL.actif=null;CTRL.repos=performance.now()+90000;panneauCtrl();PS.s=0;ped.gas=ped.brake=0;for(const k in keys)keys[k]=false;
+  OUVRIR_('👮 Contrôle de police\n« Bonjour. Les papiers du véhicule, s’il vous plaît. »',[['📄 Donner les papiers',()=>setTimeout(()=>resultatCtrl(c),50)],['🏎 Partir sans répondre',()=>{PS.s=14;refusCtrl()},1]]);
+}
+function resultatCtrl(c){
+  const vol=!!shop.volee;beep(880,0,.1);beep(vol?220:1320,.2,.15);
+  const papiers='✅ Permis de conduire\n'+(vol?'❌ Carte grise : pas à ton nom\n❌ Assurance : aucune\n':'✅ Carte grise\n✅ Assurance\n')+'✅ Contrôle technique\n✅ Gilet et triangle\n✅ Éthylotest : 0,00';
+  if(vol)OUVRIR_(papiers+'\n« Cette voiture est volée ! Descends ! »',[['😬 S’enfuir',()=>{PV('volee');chaleur(2,2,1);sirene_()},1]]);
+  else OUVRIR_(papiers+'\n« Tout est en règle. Bonne route ! »',[['🚗 Repartir',null]]);
+}
+function controler(dt){
+  if(!paris||!PS||!G)return;
+  if((CTRL.t-=dt)<=0){CTRL.t=.5;majControles()}
+  const calme=!G.hist&&!G.mission&&!G.stars&&!G.cine&&!G.inside,volant=calme&&!G.foot&&$('voyage').hidden;
+  // après le péage payé : un passage sur deux, les policiers arrêtent la voiture
+  const paye=!!PS.paye;if(paye&&!CTRL.paye&&surAuto(PS)){CTRL.attente=CTRL.peages++%2===0}CTRL.paye=paye;
+  const A=CTRL.actif;
+  for(const c of CTRL.postes){
+    const m=c.m,leve=A===c||CTRL.attente&&c.peage;
+    m.g.rotation.y=Math.atan2(PS.x-c.x,PS.z-c.z);
+    if(leve){const bras=m.arms[0];bras.sh.rotation.set(-2.6,0,0);bras.el.rotation.x=-.2}
+    if(!volant)continue;
+    const av=(PS.x-c.x)*c.fx+(PS.z-c.z)*c.fz,lat=Math.abs((PS.x-c.x)*c.fz-(PS.z-c.z)*c.fx),sens=Math.sin(PS.a)*c.fx+Math.cos(PS.a)*c.fz;
+    if(c.peage){if(CTRL.attente&&av>-10&&av<12&&lat<18){CTRL.attente=false;ouvrirCtrl(c)}continue}
+    if(!A&&performance.now()>CTRL.repos&&av<-10&&av>-45&&lat<14&&sens>.8&&Math.abs(PS.s)>2){CTRL.actif=c;beep(1500,0,.12);beep(1500,.2,.12)}
+  }
+  if(A){
+    if(!calme||G.foot){CTRL.actif=null;panneauCtrl();return}
+    const av=(PS.x-A.x)*A.fx+(PS.z-A.z)*A.fz,d=Math.hypot(PS.x-A.x,PS.z-A.z),kmh=Math.abs(PS.s)*3.6;
+    panneauCtrl('👮 Contrôle de police : arrête-toi !');
+    if(!$('voyage').hidden)return;
+    if(kmh<4&&d<22)ouvrirCtrl(A);else if(av>22&&d<60)refusCtrl();else if(d>70){CTRL.actif=null;panneauCtrl()}
+  }
+}
+document.body.insertAdjacentHTML('beforeend','<div id="controle" hidden></div>');
+document.head.insertAdjacentHTML('beforeend','<style>#controle{position:fixed;z-index:40;left:50%;transform:translateX(-50%);top:22%;width:max-content;max-width:86%;background:#10245c;color:#fff;border:3px solid #fff;border-radius:14px;padding:9px 16px;font:900 16px system-ui;text-align:center;pointer-events:none}#controle[hidden]{display:none}</style>');
+{const pas=parisStep;parisStep=function(dt){pas(dt);controler(dt)};
+ const fin=parisEnd;parisEnd=function(){panneauCtrl();CTRL.actif=null;CTRL.attente=false;return fin.apply(this,arguments)}}
 </script>
 <script>if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js')</script>
 </body>
